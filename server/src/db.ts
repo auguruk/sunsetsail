@@ -31,7 +31,9 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     name TEXT NOT NULL,
-    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    discards INTEGER NOT NULL DEFAULT 0,
+    exclude_dns_dnf INTEGER NOT NULL DEFAULT 0
   );
 
   CREATE TABLE IF NOT EXISTS competitors (
@@ -60,3 +62,15 @@ db.exec(`
     UNIQUE(race_id, competitor_id)
   );
 `);
+
+// Forward-migrate databases created before a column existed — CREATE TABLE IF
+// NOT EXISTS above only applies to brand-new databases.
+function ensureColumn(table: string, column: string, definition: string) {
+  const columns = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!columns.some((c) => c.name === column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('competitions', 'discards', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('competitions', 'exclude_dns_dnf', 'INTEGER NOT NULL DEFAULT 0');

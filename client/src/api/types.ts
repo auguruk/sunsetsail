@@ -14,6 +14,8 @@ export interface Competition {
   id: number;
   name: string;
   createdAt: string;
+  discards: number;
+  excludeDnsDnf: boolean;
 }
 
 export interface Competitor {
@@ -49,7 +51,7 @@ export interface ScoredEntry {
 }
 
 export interface RaceEntriesResponse {
-  race: Race & { competitionId: number };
+  race: Race & { competitionId: number; excludeDnsDnf: boolean };
   entries: ScoredEntry[];
   boats: Boat[];
 }
@@ -60,7 +62,8 @@ export interface StandingsRow {
   roomNumber: string;
   totalPoints: number;
   rank: number;
-  pointsByRace: (number | null)[];
+  pointsByRace: number[];
+  discardedByRace: boolean[];
 }
 
 export interface ResultsResponse {

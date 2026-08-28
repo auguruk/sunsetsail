@@ -1,10 +1,14 @@
 import { Router } from 'express';
 import { db } from '../db';
-import { getOwnedRace, getScoredRaceEntries } from '../lib/queries';
+import { getOwnedCompetition, getOwnedRace, getScoredRaceEntries } from '../lib/queries';
 
 const router = Router();
 
 const VALID_STATUSES = new Set(['finished', 'dnf', 'dns']);
+
+function getExcludeDnsDnf(userId: number, competitionId: number): boolean {
+  return getOwnedCompetition(userId, competitionId)?.excludeDnsDnf ?? false;
+}
 
 router.get('/:id', (req, res) => {
   const race = getOwnedRace(req.userId!, req.params.id);
@@ -22,8 +26,9 @@ router.delete('/:id', (req, res) => {
 router.get('/:id/entries', (req, res) => {
   const race = getOwnedRace(req.userId!, req.params.id);
   if (!race) return res.status(404).json({ error: 'race not found' });
+  const excludeDnsDnf = getExcludeDnsDnf(req.userId!, race.competitionId);
   const boats = db.prepare('SELECT id, name, handicap FROM boats WHERE user_id = ? ORDER BY name').all(req.userId);
-  res.json({ race, entries: getScoredRaceEntries(race.id), boats });
+  res.json({ race: { ...race, excludeDnsDnf }, entries: getScoredRaceEntries(race.id, { excludeDnsDnf }), boats });
 });
 
 router.put('/:id/entries', (req, res) => {
@@ -74,7 +79,8 @@ router.put('/:id/entries', (req, res) => {
   });
   tx(entries);
 
-  res.json({ entries: getScoredRaceEntries(race.id) });
+  const excludeDnsDnf = getExcludeDnsDnf(req.userId!, race.competitionId);
+  res.json({ entries: getScoredRaceEntries(race.id, { excludeDnsDnf }) });
 });
 
 export default router;

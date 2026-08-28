@@ -1,10 +1,26 @@
 import { db } from '../db';
-import { racePoints, standings, RawEntry } from './scoring';
+import { applyDiscards, racePoints, standardRanks, RawEntry } from './scoring';
 
-export function getOwnedCompetition(userId: number, competitionId: number | string) {
-  return db
-    .prepare('SELECT id, name, created_at as createdAt FROM competitions WHERE id = ? AND user_id = ?')
-    .get(competitionId, userId) as { id: number; name: string; createdAt: string } | undefined;
+export interface OwnedCompetition {
+  id: number;
+  name: string;
+  createdAt: string;
+  discards: number;
+  excludeDnsDnf: boolean;
+}
+
+export function getOwnedCompetition(userId: number, competitionId: number | string): OwnedCompetition | undefined {
+  const row = db
+    .prepare(
+      `SELECT id, name, created_at as createdAt, discards, exclude_dns_dnf as excludeDnsDnfRaw
+       FROM competitions WHERE id = ? AND user_id = ?`
+    )
+    .get(competitionId, userId) as
+    | { id: number; name: string; createdAt: string; discards: number; excludeDnsDnfRaw: number }
+    | undefined;
+  if (!row) return undefined;
+  const { excludeDnsDnfRaw, ...rest } = row;
+  return { ...rest, excludeDnsDnf: Boolean(excludeDnsDnfRaw) };
 }
 
 export function getOwnedRace(userId: number, raceId: number | string) {
@@ -66,7 +82,7 @@ export interface ScoredRaceEntry {
   points: number;
 }
 
-export function getScoredRaceEntries(raceId: number): ScoredRaceEntry[] {
+export function getScoredRaceEntries(raceId: number, options: { excludeDnsDnf?: boolean } = {}): ScoredRaceEntry[] {
   const rows = db
     .prepare(
       `SELECT e.competitor_id as competitorId, e.boat_id as boatId, e.time_seconds as timeSeconds, e.status,
@@ -86,7 +102,9 @@ export function getScoredRaceEntries(raceId: number): ScoredRaceEntry[] {
     timeSeconds: r.timeSeconds,
     handicap: r.handicap,
   }));
-  const scoredByCompetitor = new Map(racePoints(raw).map((s) => [s.competitorId, s]));
+  const scoredByCompetitor = new Map(
+    racePoints(raw, { excludeDnsDnf: options.excludeDnsDnf }).map((s) => [s.competitorId, s])
+  );
 
   return rows.map((r) => {
     const s = scoredByCompetitor.get(r.competitorId)!;
@@ -106,6 +124,11 @@ export function getScoredRaceEntries(raceId: number): ScoredRaceEntry[] {
 }
 
 export function computeResults(competitionId: number) {
+  const settings = db
+    .prepare('SELECT discards, exclude_dns_dnf as excludeDnsDnfRaw FROM competitions WHERE id = ?')
+    .get(competitionId) as { discards: number; excludeDnsDnfRaw: number };
+  const excludeDnsDnf = Boolean(settings.excludeDnsDnfRaw);
+
   const competitors = db
     .prepare('SELECT id, name, room_number as roomNumber FROM competitors WHERE competition_id = ? ORDER BY name')
     .all(competitionId) as { id: number; name: string; roomNumber: string }[];
@@ -115,36 +138,32 @@ export function computeResults(competitionId: number) {
 
   const pointsByCompetitor = new Map<number, number[]>();
   competitors.forEach((c) => pointsByCompetitor.set(c.id, []));
-  const perRacePoints = new Map<number, Map<number, number>>();
 
   for (const race of races) {
-    const scored = getScoredRaceEntries(race.id);
-    const m = new Map<number, number>();
+    const scored = getScoredRaceEntries(race.id, { excludeDnsDnf });
     for (const s of scored) {
-      m.set(s.competitorId, s.points);
       pointsByCompetitor.get(s.competitorId)?.push(s.points);
     }
-    perRacePoints.set(race.id, m);
   }
 
-  const rows = standings(
-    competitors.map((c) => c.id),
-    pointsByCompetitor
+  const discardResults = new Map(
+    competitors.map((c) => [c.id, applyDiscards(pointsByCompetitor.get(c.id) ?? [], settings.discards)])
   );
-  const rowsByCompetitor = new Map(rows.map((r) => [r.competitorId, r]));
+  const ranks = standardRanks(competitors.map((c) => discardResults.get(c.id)!.total));
 
   return {
     races: races.map((r) => ({ id: r.id, name: r.name, raceDate: r.raceDate })),
     standings: competitors
-      .map((c) => {
-        const row = rowsByCompetitor.get(c.id)!;
+      .map((c, i) => {
+        const { total, discarded } = discardResults.get(c.id)!;
         return {
           competitorId: c.id,
           name: c.name,
           roomNumber: c.roomNumber,
-          totalPoints: row.totalPoints,
-          rank: row.rank,
-          pointsByRace: races.map((r) => perRacePoints.get(r.id)?.get(c.id) ?? null),
+          totalPoints: total,
+          rank: ranks[i],
+          pointsByRace: pointsByCompetitor.get(c.id) ?? [],
+          discardedByRace: discarded,
         };
       })
       .sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name)),

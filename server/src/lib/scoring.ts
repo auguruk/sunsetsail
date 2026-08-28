@@ -44,20 +44,27 @@ export function standardRanks(values: number[]): number[] {
   return ranks;
 }
 
+export interface RacePointsOptions {
+  /** When true, a DNF/DNS scores 0 instead of the race's maximum points. */
+  excludeDnsDnf?: boolean;
+}
+
 /**
  * Scores one race: finishers are ranked by corrected time (standard
  * competition ranking). Anyone who did not finish or did not race
- * receives the maximum points for the race (the number of competitors).
+ * receives the maximum points for the race (the number of competitors),
+ * unless `excludeDnsDnf` is set, in which case they score 0.
  */
-export function racePoints(entries: RawEntry[]): ScoredEntry[] {
+export function racePoints(entries: RawEntry[], options: RacePointsOptions = {}): ScoredEntry[] {
   const total = entries.length;
+  const nonFinisherPoints = options.excludeDnsDnf ? 0 : total;
 
   const scored: ScoredEntry[] = entries.map((e) => {
     const ct =
       e.status === 'finished' && e.timeSeconds != null && e.handicap != null
         ? correctedTime(e.timeSeconds, e.handicap)
         : null;
-    return { competitorId: e.competitorId, status: e.status, correctedTime: ct, points: total };
+    return { competitorId: e.competitorId, status: e.status, correctedTime: ct, points: nonFinisherPoints };
   });
 
   const finishedIdx = scored
@@ -70,6 +77,31 @@ export function racePoints(entries: RawEntry[]): ScoredEntry[] {
   });
 
   return scored;
+}
+
+export interface DiscardResult {
+  total: number;
+  discarded: boolean[];
+}
+
+/**
+ * Drops a competitor's worst (highest-scoring) race results from their
+ * total. Never discards down to zero races — if `discards` is at least
+ * as large as the race count, only races.length - 1 are actually dropped,
+ * so a total always reflects at least one race.
+ */
+export function applyDiscards(pointsByRace: number[], discards: number): DiscardResult {
+  const raceCount = pointsByRace.length;
+  const effective = Math.max(0, Math.min(discards, raceCount > 0 ? raceCount - 1 : 0));
+  const discarded = new Array(raceCount).fill(false);
+
+  if (effective > 0) {
+    const worstFirst = pointsByRace.map((_, i) => i).sort((a, b) => pointsByRace[b] - pointsByRace[a]);
+    for (let i = 0; i < effective; i++) discarded[worstFirst[i]] = true;
+  }
+
+  const total = pointsByRace.reduce((sum, points, i) => (discarded[i] ? sum : sum + points), 0);
+  return { total, discarded };
 }
 
 /**

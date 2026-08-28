@@ -2,7 +2,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { CompetitionDetail as CompetitionDetailType, ResultsResponse } from '../api/types';
-import { Badge, Button, Card, EmptyState, ErrorText, Input, Label, PageHeader } from '../components/ui';
+import { Badge, Button, Card, EmptyState, ErrorText, Input, Label, PageHeader, Select } from '../components/ui';
 import { ordinal } from '../lib/time';
 
 type Tab = 'competitors' | 'races' | 'results';
@@ -43,7 +43,7 @@ export function CompetitionDetail() {
 
       {tab === 'competitors' && <CompetitorsTab competition={competition} onChanged={refresh} />}
       {tab === 'races' && <RacesTab competition={competition} onChanged={refresh} />}
-      {tab === 'results' && <ResultsTab competitionId={competition.id} />}
+      {tab === 'results' && <ResultsTab competition={competition} onChanged={refresh} />}
     </div>
   );
 }
@@ -215,50 +215,141 @@ function NewRaceForm({ competitionId, onCreated }: { competitionId: number; onCr
   );
 }
 
-function ResultsTab({ competitionId }: { competitionId: number }) {
+function ResultsTab({ competition, onChanged }: { competition: CompetitionDetailType; onChanged: () => void }) {
   const [results, setResults] = useState<ResultsResponse | null>(null);
 
-  useEffect(() => {
-    api.get<ResultsResponse>(`/competitions/${competitionId}/results`).then(setResults);
-  }, [competitionId]);
+  function refreshResults() {
+    api.get<ResultsResponse>(`/competitions/${competition.id}/results`).then(setResults);
+  }
 
-  if (!results) return <div className="text-sm text-white/40">Loading…</div>;
-  if (results.standings.length === 0) return <EmptyState>Add competitors to see results.</EmptyState>;
+  useEffect(refreshResults, [competition.id]);
 
   return (
-    <Card className="overflow-x-auto">
-      <table className="w-full min-w-[600px] text-sm">
-        <thead>
-          <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wide text-white/40">
-            <th className="px-5 py-3 font-medium">Rank</th>
-            <th className="px-5 py-3 font-medium">Competitor</th>
-            <th className="px-5 py-3 font-medium">Room</th>
-            {results.races.map((r) => (
-              <th key={r.id} className="px-3 py-3 text-center font-medium">
-                {r.name}
-              </th>
-            ))}
-            <th className="px-5 py-3 text-right font-medium">Total</th>
-          </tr>
-        </thead>
-        <tbody>
-          {results.standings.map((row) => (
-            <tr key={row.competitorId} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
-              <td className="px-5 py-3">
-                <Badge tone={row.rank === 1 ? 'gold' : 'default'}>{ordinal(row.rank)}</Badge>
-              </td>
-              <td className="px-5 py-3 font-medium text-white">{row.name}</td>
-              <td className="px-5 py-3 text-white/60">{row.roomNumber}</td>
-              {row.pointsByRace.map((p, i) => (
-                <td key={i} className="px-3 py-3 text-center text-white/70">
-                  {p ?? '—'}
-                </td>
+    <div className="space-y-6">
+      <ScoringSettingsForm
+        competition={competition}
+        onSaved={() => {
+          onChanged();
+          refreshResults();
+        }}
+      />
+
+      {results == null ? (
+        <div className="text-sm text-white/40">Loading…</div>
+      ) : results.standings.length === 0 ? (
+        <EmptyState>Add competitors to see results.</EmptyState>
+      ) : (
+        <Card className="overflow-x-auto">
+          <table className="w-full min-w-[600px] text-sm">
+            <thead>
+              <tr className="border-b border-white/10 text-left text-xs uppercase tracking-wide text-white/40">
+                <th className="px-5 py-3 font-medium">Rank</th>
+                <th className="px-5 py-3 font-medium">Competitor</th>
+                <th className="px-5 py-3 font-medium">Room</th>
+                {results.races.map((r) => (
+                  <th key={r.id} className="px-3 py-3 text-center font-medium">
+                    {r.name}
+                  </th>
+                ))}
+                <th className="px-5 py-3 text-right font-medium">Total</th>
+              </tr>
+            </thead>
+            <tbody>
+              {results.standings.map((row) => (
+                <tr key={row.competitorId} className="border-b border-white/5 last:border-0 hover:bg-white/[0.03]">
+                  <td className="px-5 py-3">
+                    <Badge tone={row.rank === 1 ? 'gold' : 'default'}>{ordinal(row.rank)}</Badge>
+                  </td>
+                  <td className="px-5 py-3 font-medium text-white">{row.name}</td>
+                  <td className="px-5 py-3 text-white/60">{row.roomNumber}</td>
+                  {row.pointsByRace.map((p, i) => (
+                    <td
+                      key={i}
+                      className={`px-3 py-3 text-center ${row.discardedByRace[i] ? 'font-medium text-red-400' : 'text-white/70'}`}
+                    >
+                      {p}
+                    </td>
+                  ))}
+                  <td className="px-5 py-3 text-right text-base font-bold text-white">{row.totalPoints}</td>
+                </tr>
               ))}
-              <td className="px-5 py-3 text-right text-base font-bold text-white">{row.totalPoints}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+            </tbody>
+          </table>
+          {competition.discards > 0 && (
+            <p className="border-t border-white/10 px-5 py-3 text-xs text-white/40">
+              <span className="font-medium text-red-400">Red</span> scores are discarded (best {competition.discards}{' '}
+              discard{competition.discards === 1 ? '' : 's'} applied) and excluded from the total.
+            </p>
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+function ScoringSettingsForm({ competition, onSaved }: { competition: CompetitionDetailType; onSaved: () => void }) {
+  const [discards, setDiscards] = useState(String(competition.discards));
+  const [excludeDnsDnf, setExcludeDnsDnf] = useState(competition.excludeDnsDnf);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [savedAt, setSavedAt] = useState<number | null>(null);
+
+  const dirty = Number(discards || '0') !== competition.discards || excludeDnsDnf !== competition.excludeDnsDnf;
+
+  async function handleSave() {
+    setError(null);
+    setSaving(true);
+    try {
+      await api.put(`/competitions/${competition.id}`, {
+        name: competition.name,
+        discards: Number(discards) || 0,
+        excludeDnsDnf,
+      });
+      setSavedAt(Date.now());
+      onSaved();
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Something went wrong');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Card className="p-5">
+      <h2 className="mb-3 text-sm font-semibold text-white">Scoring rules</h2>
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="w-32">
+          <Label htmlFor="settings-discards">Discards allowed</Label>
+          <Input
+            id="settings-discards"
+            type="number"
+            min={0}
+            value={discards}
+            onChange={(e) => setDiscards(e.target.value.replace(/\D/g, ''))}
+          />
+        </div>
+        <div className="w-48">
+          <Label htmlFor="settings-exclude">Exclude DNS/DNF</Label>
+          <Select
+            id="settings-exclude"
+            value={excludeDnsDnf ? 'yes' : 'no'}
+            onChange={(e) => setExcludeDnsDnf(e.target.value === 'yes')}
+          >
+            <option value="no">No — score max points</option>
+            <option value="yes">Yes — score 0</option>
+          </Select>
+        </div>
+        <Button onClick={handleSave} disabled={saving || !dirty}>
+          {saving ? 'Saving…' : 'Save'}
+        </Button>
+        {savedAt && !dirty && !error && <span className="text-sm text-teal-400">Saved.</span>}
+      </div>
+      <ErrorText>{error}</ErrorText>
+      <p className="mt-2 text-xs text-white/40">
+        Discards drop each competitor's worst-scoring races from their total (shown in red below). Excluding DNS/DNF
+        scores those results as 0 instead of the race's maximum points. Both apply immediately to the table below and
+        can be changed at any time.
+      </p>
     </Card>
   );
 }

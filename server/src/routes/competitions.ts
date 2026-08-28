@@ -9,20 +9,38 @@ import {
 
 const router = Router();
 
+function validateSettings(discards: unknown, excludeDnsDnf: unknown): string | null {
+  if (discards !== undefined && (!Number.isInteger(discards) || (discards as number) < 0)) {
+    return 'discards must be a non-negative whole number';
+  }
+  if (excludeDnsDnf !== undefined && typeof excludeDnsDnf !== 'boolean') {
+    return 'excludeDnsDnf must be true or false';
+  }
+  return null;
+}
+
 router.get('/', (req, res) => {
   const rows = db
-    .prepare('SELECT id, name, created_at as createdAt FROM competitions WHERE user_id = ? ORDER BY created_at DESC')
-    .all(req.userId);
-  res.json(rows);
+    .prepare(
+      `SELECT id, name, created_at as createdAt, discards, exclude_dns_dnf as excludeDnsDnf
+       FROM competitions WHERE user_id = ? ORDER BY created_at DESC`
+    )
+    .all(req.userId) as any[];
+  res.json(rows.map((r) => ({ ...r, excludeDnsDnf: Boolean(r.excludeDnsDnf) })));
 });
 
 router.post('/', (req, res) => {
-  const { name } = req.body || {};
+  const { name, discards = 0, excludeDnsDnf = false } = req.body || {};
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'competition name is required' });
   }
-  const info = db.prepare('INSERT INTO competitions (user_id, name) VALUES (?, ?)').run(req.userId, name.trim());
-  res.status(201).json({ id: info.lastInsertRowid, name: name.trim() });
+  const err = validateSettings(discards, excludeDnsDnf);
+  if (err) return res.status(400).json({ error: err });
+
+  const info = db
+    .prepare('INSERT INTO competitions (user_id, name, discards, exclude_dns_dnf) VALUES (?, ?, ?, ?)')
+    .run(req.userId, name.trim(), discards, excludeDnsDnf ? 1 : 0);
+  res.status(201).json({ id: info.lastInsertRowid, name: name.trim(), discards, excludeDnsDnf });
 });
 
 router.get('/:id', (req, res) => {
@@ -38,15 +56,23 @@ router.get('/:id', (req, res) => {
 });
 
 router.put('/:id', (req, res) => {
-  const { name } = req.body || {};
+  const existing = getOwnedCompetition(req.userId!, req.params.id);
+  if (!existing) return res.status(404).json({ error: 'competition not found' });
+
+  const { name, discards = existing.discards, excludeDnsDnf = existing.excludeDnsDnf } = req.body || {};
   if (!name || typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'competition name is required' });
   }
-  const info = db
-    .prepare('UPDATE competitions SET name = ? WHERE id = ? AND user_id = ?')
-    .run(name.trim(), req.params.id, req.userId);
-  if (info.changes === 0) return res.status(404).json({ error: 'competition not found' });
-  res.json({ id: Number(req.params.id), name: name.trim() });
+  const err = validateSettings(discards, excludeDnsDnf);
+  if (err) return res.status(400).json({ error: err });
+
+  db.prepare('UPDATE competitions SET name = ?, discards = ?, exclude_dns_dnf = ? WHERE id = ?').run(
+    name.trim(),
+    discards,
+    excludeDnsDnf ? 1 : 0,
+    existing.id
+  );
+  res.json({ id: existing.id, name: name.trim(), discards, excludeDnsDnf });
 });
 
 router.delete('/:id', (req, res) => {

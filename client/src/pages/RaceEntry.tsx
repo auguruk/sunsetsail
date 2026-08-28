@@ -79,6 +79,9 @@ export function RaceEntry() {
 
       <ErrorText>{error}</ErrorText>
       {savedAt && !error && <p className="mb-4 text-sm text-teal-400">Saved.</p>}
+      {data.race.excludeDnsDnf && (
+        <p className="mb-4 text-xs text-white/40">DNF/DNS scores 0 for this competition (instead of max points).</p>
+      )}
 
       <Card className="overflow-x-auto">
         <table className="w-full min-w-[820px] text-sm">
@@ -154,6 +157,7 @@ export function RaceEntry() {
 function computeLivePreview(data: RaceEntriesResponse, drafts: DraftEntry[]): ScoredEntry[] {
   const boatsById = new Map(data.boats.map((b) => [b.id, b]));
   const total = drafts.length;
+  const nonFinisherPoints = data.race.excludeDnsDnf ? 0 : total;
 
   const withCorrected = drafts.map((d) => {
     const handicap = d.boatId ? boatsById.get(d.boatId)?.handicap ?? null : null;
@@ -166,7 +170,7 @@ function computeLivePreview(data: RaceEntriesResponse, drafts: DraftEntry[]): Sc
     .filter((d) => d.status === 'finished' && d.correctedTime != null)
     .sort((a, b) => (a.correctedTime as number) - (b.correctedTime as number));
 
-  const points = new Array(total).fill(total);
+  const points = new Array(total).fill(nonFinisherPoints);
   let i = 0;
   while (i < finishers.length) {
     let j = i;
