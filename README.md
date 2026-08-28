@@ -1,5 +1,9 @@
 # Sunset Sail
 
+A webapp to record sailing competition results and corrected times based on
+a fleet of boats and their handicaps. Simple to use — designed for friendly
+competitions for holiday resorts.
+
 A lightweight web app for recording handicap sailing race results: maintain a
 fleet of boats with handicaps, run competitions made up of multiple races,
 enter each competitor's time per race, and get automatically calculated
@@ -109,3 +113,7 @@ put it behind a reverse proxy (e.g. Caddy, nginx, or Traefik) that
 terminates TLS — recommended for anything reachable over the public
 internet — set `COOKIE_SECURE=true` so the cookie is only ever sent over
 HTTPS.
+
+## License
+
+GPLv3 — see [LICENSE](LICENSE).
